@@ -65,13 +65,26 @@ get()('b', fn);
     }
   });
 
-  it('refuses a registrar passed through another call, which opens inside its arguments', () => {
-    const text = `wrap(
-  test.runIf(true),
-)('wrapped', fn);
+  it('refuses a registrar passed through another call, which opens inside its arguments, with or without a method on the result', () => {
+    for (const text of ["wrap(\n  test.runIf(true),\n)('wrapped', fn);\n", "wrap(\n  test.runIf(true),\n).bind(null)('wrapped', fn);\n"]) {
+      expect(sites(text).continues(at(text, 'runIf'), at(text, ")('", { shift: 1 }))).toBe(false);
+      expect(sites(text).continues(at(text, 'runIf'), at(text, ")('"))).toBe(false);
+    }
+  });
+
+  it('matches a method called on the first call, as in test.runIf(x).bind(null), the line its statement opens on', () => {
+    const text = "test.runIf(\n  true,\n).bind(null)('bound', fn);\n";
+    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('", { shift: 1 }))).toBe(true);
+    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('"))).toBe(true);
+  });
+
+  it('matches a curried call read from a call, as in test.extend(...).for(rows)', () => {
+    const text = `test.extend({}).for([
+  ['a'],
+])('row %s', fn);
 `;
-    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('", { shift: 1 }))).toBe(false);
-    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('"))).toBe(false);
+    expect(sites(text).continues(at(text, 'for'), at(text, ")('", { shift: 1 }))).toBe(true);
+    expect(sites(text).continues(at(text, 'for'), at(text, ")('"))).toBe(true);
   });
 
   it('matches a parenthesized first call, type arguments, a comment between the calls, and an optional call', () => {

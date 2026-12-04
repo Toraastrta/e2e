@@ -224,6 +224,13 @@ test.skipIf(
 const kept = test.runIf(true);
 kept('kept', () => {});
 kept('kept again', () => {});
+const wrap = (registrar: typeof kept) => registrar;
+wrap(
+  test.runIf(true),
+).bind(null)('through a helper and bind', () => {});
+test.runIf(
+  true,
+).bind(null)('bound', () => {});
 `;
     createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/wrapped.e2e.ts': wrapped });
     const { code, stdout, stderr } = await runBun([CLI, 'list', '--reporter', 'json', 'tests/wrapped.e2e.ts']);
@@ -235,6 +242,8 @@ kept('kept again', () => {});
       ['wrapped condition', 8],
       ['kept', 13],
       ['kept again', 14],
+      ['through a helper and bind', 18],
+      ['bound', 19],
     ]);
   });
 

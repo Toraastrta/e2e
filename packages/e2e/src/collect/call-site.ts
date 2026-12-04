@@ -7,14 +7,20 @@
 
 import { readFileSync } from 'node:fs';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
+import type { Expression } from 'oxc-parser';
 import { oxc } from '../config/typescript.ts';
 
-/** `inner(...)(...)` in a file: where each call starts, ends, and takes its first argument (its end when it has none). */
+/**
+ * `inner(...)(...)` in a file: where each call starts, ends, and takes its
+ * first argument (its end when it has none), and the argument lists of the
+ * calls `inner`'s callee is read from (`wrap(...)` in `wrap(...).bind(null)`).
+ */
 interface CurriedCall {
   readonly innerStart: number;
   readonly innerArguments: number;
   readonly innerEnd: number;
   readonly outerArguments: number;
+  readonly calleeArguments: readonly (readonly [number, number])[];
 }
 
 /** A file's text and curried calls, parsed once per collection. */
@@ -38,7 +44,8 @@ export class CallSites {
    * before its arguments (`each` in `test.each(rows)`), and `call` from that
    * callee's closing `)` (JavaScriptCore) up to the second call's first
    * argument (V8 places it at the `(`). A registrar passed through another
-   * call, `wrap(test.runIf(x))(...)`, opens inside the arguments and keeps its own position.
+   * call, `wrap(test.runIf(x))(...)` or `wrap(test.runIf(x)).bind(null)(...)`,
+   * opens inside a call's arguments and keeps its own position.
    */
   continues(opening: SourceLocation, call: SourceLocation): boolean {
     if (opening.file !== call.file) return false;
@@ -47,8 +54,12 @@ export class CallSites {
     const start = offsetOf(parsed.lineStarts, opening);
     const target = offsetOf(parsed.lineStarts, call);
     return parsed.calls.some(
-      ({ innerStart, innerArguments, innerEnd, outerArguments }) =>
-        start >= innerStart && start < innerArguments && target >= innerEnd - 1 && target < outerArguments,
+      ({ innerStart, innerArguments, innerEnd, outerArguments, calleeArguments }) =>
+        start >= innerStart &&
+        start < innerArguments &&
+        target >= innerEnd - 1 &&
+        target < outerArguments &&
+        !calleeArguments.some(([from, to]) => start >= from && start < to),
     );
   }
 
@@ -110,12 +121,27 @@ function parse(file: string, source: string): ParsedFile | undefined {
         innerArguments: callee.arguments[0]?.start ?? callee.end,
         innerEnd: callee.end,
         outerArguments: node.arguments[0]?.start ?? node.end,
+        calleeArguments: argumentLists(callee.callee),
       });
     },
   }).visit(program);
   const lineStarts = [0];
   for (const match of text.matchAll(LINE_BREAK)) lineStarts.push(match.index + match[0].length);
   return { lineStarts, calls };
+}
+
+/** The argument lists, from `(` to `)`, of the calls a callee's member chain is read from. */
+function argumentLists(callee: Expression): [number, number][] {
+  const lists: [number, number][] = [];
+  let node = callee;
+  for (;;) {
+    if (node.type === 'ParenthesizedExpression') node = node.expression;
+    else if (node.type === 'MemberExpression') node = node.object;
+    else if (node.type === 'CallExpression') {
+      lists.push([node.callee.end, node.end]);
+      node = node.callee;
+    } else return lists;
+  }
 }
 
 /** The UTF-16 offset of a 1-based line and column, as oxc counts its spans; -1 past the last line. */
