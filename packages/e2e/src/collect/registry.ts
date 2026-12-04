@@ -1,7 +1,7 @@
 /** Synchronous registration during module evaluation. */
 
 import { realPath } from './real-path.ts';
-import { readFileSync } from 'node:fs';
+import { CallSites, declarationFrames } from './call-site.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
@@ -167,8 +167,8 @@ class Collector {
   private readonly groups: GroupNode[] = [];
   /** Real path of the module being collected, the file a test's source prefers. */
   private readonly moduleFile: string | undefined;
-  /** Source text `continuesCall` read, per file, for this collection only. */
-  readonly sources = new Map<string, string | undefined>();
+  /** Curried calls of the files this collection's curried registrars are called from. */
+  readonly callSites = new CallSites();
 
   constructor(
     moduleFile: string | undefined,
@@ -726,146 +726,9 @@ function userFrames(): SourceLocation[] {
   return stackLocations().filter(({ file }) => !RUNNER_ROOTS.some((root) => file.startsWith(root)) && !file.startsWith('node:'));
 }
 
-/**
- * The stack a curried registrar's test takes its source from. V8 places
- * `test.each(rows)(title, fn)` at its second call, so a table that wraps
- * reads as its `])(` line; that call takes the stack of the first one,
- * `opened`, when it is the same expression. A registrar kept and called
- * later keeps its own stack.
- */
-function declarationFrames(opened: readonly SourceLocation[]): readonly SourceLocation[] {
-  const frames = userFrames();
-  return continuesCall(opened, frames) ? opened : frames;
-}
-
-/**
- * Whether `frames` is the call of the function `opened` returned, in one
- * expression: the same callers below the top frame, and in the source, the
- * first call's parentheses close right before the second call. A registrar
- * kept and called later, through a name or a getter, fails the second check.
- */
-function continuesCall(opened: readonly SourceLocation[], frames: readonly SourceLocation[]): boolean {
-  const [call, ...callers] = frames;
-  const [opening, ...openingCallers] = opened;
-  if (call === undefined || opening === undefined || call.file !== opening.file) return false;
-  if (callers.length !== openingCallers.length) return false;
-  const sameCallers = callers.every((frame, index) => {
-    const other = openingCallers[index]!;
-    return frame.file === other.file && frame.line === other.line && frame.column === other.column;
-  });
-  if (!sameCallers) return false;
-  const text = sourceText(call.file);
-  const start = text === undefined ? undefined : offsetOf(text, opening);
-  const target = text === undefined ? undefined : offsetOf(text, call);
-  if (text === undefined || start === undefined || target === undefined) return false;
-  const end = callEnd(text, start);
-  if (end === undefined) return false;
-  const next = skipTrivia(text, end);
-  // A source map can put the second call anywhere from just past `)` to its `(`.
-  return text[next] === '(' && target >= end && target <= next;
-}
-
-/** The file's text, read once per collection; `undefined` when it cannot be read. */
-function sourceText(file: string): string | undefined {
-  const sources = collectorSlot.get(globalThis)?.sources;
-  if (sources?.has(file) === true) return sources.get(file);
-  let text: string | undefined;
-  try {
-    // V8's columns do not count a byte order mark.
-    text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-  } catch {
-    text = undefined;
-  }
-  sources?.set(file, text);
-  return text;
-}
-
-function offsetOf(text: string, { line, column }: SourceLocation): number | undefined {
-  let start = 0;
-  for (let at = 1; at < line; at += 1) {
-    start = text.indexOf('\n', start) + 1;
-    if (start === 0) return undefined;
-  }
-  return start + column - 1;
-}
-
-/**
- * Where the call V8 placed at `start` ends: past its callee's last name
- * (`each` in `test.each`) and any `<...>` type arguments, the index just
- * after its closing `)`. `undefined` when the text there is not a call.
- */
-function callEnd(text: string, start: number): number | undefined {
-  let at = start;
-  while (at < text.length && /[\w$]/.test(text[at]!)) at += 1;
-  at = skipTrivia(text, at);
-  if (text[at] === '<') {
-    let depth = 0;
-    for (; at < text.length; at += 1) {
-      if (text[at] === '<') depth += 1;
-      else if (text[at] === '>' && text[at - 1] !== '=' && --depth === 0) break;
-    }
-    at = skipTrivia(text, at + 1);
-  }
-  return text[at] === '(' ? closingBracket(text, at + 1, ')') : undefined;
-}
-
-/**
- * The index just past the `close` that matches an opening bracket before
- * `from`, stepping over nested brackets, strings, templates, and comments.
- * A regular expression literal holding a bracket can mislead it; then the
- * second call does not line up and the caller keeps its own stack.
- */
-function closingBracket(text: string, from: number, close: string): number | undefined {
-  const pending = [close];
-  for (let at = from; at < text.length; at += 1) {
-    const char = text[at]!;
-    if (char === '"' || char === "'" || char === '`') {
-      const end = stringEnd(text, at);
-      if (end === undefined) return undefined;
-      at = end;
-    } else if (text.startsWith('//', at) || text.startsWith('/*', at)) {
-      at = skipTrivia(text, at) - 1;
-    } else if (char === '(' || char === '[' || char === '{') {
-      pending.push(char === '(' ? ')' : char === '[' ? ']' : '}');
-    } else if (char === ')' || char === ']' || char === '}') {
-      if (pending.pop() !== char) return undefined;
-      if (pending.length === 0) return at + 1;
-    }
-  }
-  return undefined;
-}
-
-/** The index of the quote that ends the string or template opening at `start`. */
-function stringEnd(text: string, start: number): number | undefined {
-  const quote = text[start];
-  for (let at = start + 1; at < text.length; at += 1) {
-    const char = text[at];
-    if (char === '\\') at += 1;
-    else if (char === quote) return at;
-    else if (quote === '`' && text.startsWith('${', at)) {
-      const end = closingBracket(text, at + 2, '}');
-      if (end === undefined) return undefined;
-      at = end - 1;
-    } else if (char === '\n' && quote !== '`') return undefined;
-  }
-  return undefined;
-}
-
-/** The index of the first character at or after `from` that is not whitespace or a comment. */
-function skipTrivia(text: string, from: number): number {
-  let at = from;
-  for (;;) {
-    while (at < text.length && /\s/.test(text[at]!)) at += 1;
-    if (text.startsWith('//', at)) {
-      const end = text.indexOf('\n', at);
-      at = end === -1 ? text.length : end;
-    } else if (text.startsWith('/*', at)) {
-      const end = text.indexOf('*/', at + 2);
-      at = end === -1 ? text.length : end + 2;
-    } else {
-      return at;
-    }
-  }
+/** The stack a curried registrar's test reads its source from: `opened`'s when its second call continues that expression. */
+function curriedFrames(opened: readonly SourceLocation[]): readonly SourceLocation[] {
+  return declarationFrames(opened, userFrames(), collectorSlot.get(globalThis)?.callSites);
 }
 
 /**
@@ -989,7 +852,7 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
       : options.skip !== undefined && options.skip !== false ? 'skip' : 'normal';
     return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy, frames);
   };
-  /** The `test()` call forms; `opened` is the stack of `test.skipIf()` or `test.runIf()` when one returned it. */
+  /** The `test()` call forms; `opened` is the stack of `test.skipIf()` or `test.runIf()` when one returned it; a plain `test()` leaves its source to `registerTest`. */
   const registrar = (api: string, skip?: boolean | 'fixme', opened?: readonly SourceLocation[]): TestRegistrar<object> => (
     title: string,
     optionsOrFn: TestOptions | TestBody,
@@ -997,7 +860,7 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
   ): TestCase => {
     requireCollector(api);
     const { options, fn } = normalizeArgs(optionsOrFn, maybeFn);
-    return registerOne(api, skip, title, options, fn, undefined, opened === undefined ? undefined : declarationFrames(opened));
+    return registerOne(api, skip, title, options, fn, undefined, opened === undefined ? undefined : curriedFrames(opened));
   };
   const testFunction = registrar('test()');
 
@@ -1020,7 +883,7 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
       requireCollector(api);
       const { options, fn: body } = normalizeArgs(optionsOrFn, maybeFn);
       if (typeof body !== 'function') throw new CollectionError('test body must be a function');
-      const frames = declarationFrames(opened);
+      const frames = curriedFrames(opened);
       return Array.from(rows, (row, index) => {
         const args: unknown[] = spreadRows ? [...(row as unknown[])] : [row];
         const rowTitle = typeof title === 'string' ? formatEachTitle(title, row, index) : title;

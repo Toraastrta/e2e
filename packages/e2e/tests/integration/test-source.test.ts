@@ -234,7 +234,23 @@ onlyHere('from a support module', async () => {});
 
 const rows = () => test.for([['d']]);
 rows()('from a factory %s', async () => {});
+
+test.each([
+  [/a\\)/.source],
+])('regex %s', async () => {});
+
+test.each([
+  ['e'],
+])?.('optional %s', async () => {});
+
+const wrap = (registrar: typeof kept) => registrar;
+wrap(
+  test.runIf(true),
+)('through a helper', async () => {});
 `;
+
+/** The same wrapped table with a carriage return alone ending each line, which ECMAScript counts as a line break. */
+const CARRIAGE_RETURNS = "import { test } from 'e2e';\r\rtest.each([\r  ['f'],\r])('cr %s', async () => {});\r";
 
 const ONLY = `import { test } from 'e2e';
 
@@ -246,6 +262,7 @@ describe('test source location of a call that wraps onto more lines', () => {
     'e2e.config.ts': CONFIG,
     'support/only.ts': ONLY,
     'tests/wrapping.e2e.ts': WRAPPING,
+    'tests/carriage-returns.e2e.ts': CARRIAGE_RETURNS,
   });
   const env = { ...process.env, CI: '' };
 
@@ -259,7 +276,12 @@ describe('test source location of a call that wraps onto more lines', () => {
     );
     const report = JSON.parse(readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8')) as Report;
     expect(report.run.status, `${outcome.stdout ?? ''}${outcome.stderr ?? ''}`).toBe('passed');
-    expect(report.run.results.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
+    const wrapping = report.run.results.filter((result) => result.source?.file === 'tests/wrapping.e2e.ts');
+    const carriageReturns = report.run.results.filter((result) => result.source?.file === 'tests/carriage-returns.e2e.ts');
+    expect(carriageReturns.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
+      ['cr f', 'tests/carriage-returns.e2e.ts:3'],
+    ]);
+    expect(wrapping.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
       ['row a', 'tests/wrapping.e2e.ts:4'],
       ['row b', 'tests/wrapping.e2e.ts:4'],
       ['wrapped condition', 'tests/wrapping.e2e.ts:9'],
@@ -270,6 +292,9 @@ describe('test source location of a call that wraps onto more lines', () => {
       ['through a comma', 'tests/wrapping.e2e.ts:23'],
       ['from a support module', 'tests/wrapping.e2e.ts:25'],
       ['from a factory d', 'tests/wrapping.e2e.ts:28'],
+      ['regex a\\)', 'tests/wrapping.e2e.ts:30'],
+      ['optional e', 'tests/wrapping.e2e.ts:34'],
+      ['through a helper', 'tests/wrapping.e2e.ts:41'],
     ]);
   });
 
