@@ -7,16 +7,11 @@
 
 import { readFileSync } from 'node:fs';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
-import type { CallExpression } from 'oxc-parser';
 import { oxc } from '../config/typescript.ts';
 
-/**
- * `inner(...)(...)` in a file: where each call takes its first argument (its
- * end when it has none), where `inner` ends, and where its own callee starts,
- * past any call it is a member of (`for` in `test.extend(...).for`).
- */
+/** `inner(...)(...)` in a file: where each call starts, ends, and takes its first argument (its end when it has none). */
 interface CurriedCall {
-  readonly innerHead: number;
+  readonly innerStart: number;
   readonly innerArguments: number;
   readonly innerEnd: number;
   readonly outerArguments: number;
@@ -39,12 +34,11 @@ export class CallSites {
 
   /**
    * Whether `call` is the second call of the curried call that opened at
-   * `opening`: one `CallExpression` whose callee is a call with `opening` in
-   * its own callee (`each` in `test.each(rows)`), and `call` from that
+   * `opening`: one `CallExpression` whose callee is a call with `opening`
+   * before its arguments (`each` in `test.each(rows)`), and `call` from that
    * callee's closing `)` (JavaScriptCore) up to the second call's first
    * argument (V8 places it at the `(`). A registrar passed through another
-   * call, `wrap(test.runIf(x))(...)` or `test.runIf(x).bind(null)(...)`,
-   * opens outside that callee and keeps its own position.
+   * call, `wrap(test.runIf(x))(...)`, opens inside the arguments and keeps its own position.
    */
   continues(opening: SourceLocation, call: SourceLocation): boolean {
     if (opening.file !== call.file) return false;
@@ -53,8 +47,8 @@ export class CallSites {
     const start = offsetOf(parsed.lineStarts, opening);
     const target = offsetOf(parsed.lineStarts, call);
     return parsed.calls.some(
-      ({ innerHead, innerArguments, innerEnd, outerArguments }) =>
-        start >= innerHead && start < innerArguments && target >= innerEnd - 1 && target < outerArguments,
+      ({ innerStart, innerArguments, innerEnd, outerArguments }) =>
+        start >= innerStart && start < innerArguments && target >= innerEnd - 1 && target < outerArguments,
     );
   }
 
@@ -112,7 +106,7 @@ function parse(file: string, source: string): ParsedFile | undefined {
       while (callee.type === 'ParenthesizedExpression') callee = callee.expression;
       if (callee.type !== 'CallExpression') return;
       calls.push({
-        innerHead: headStart(callee),
+        innerStart: callee.start,
         innerArguments: callee.arguments[0]?.start ?? callee.end,
         innerEnd: callee.end,
         outerArguments: node.arguments[0]?.start ?? node.end,
@@ -122,19 +116,6 @@ function parse(file: string, source: string): ParsedFile | undefined {
   const lineStarts = [0];
   for (const match of text.matchAll(LINE_BREAK)) lineStarts.push(match.index + match[0].length);
   return { lineStarts, calls };
-}
-
-/** Where `call`'s own callee starts: past the last call its member chain is read from, or at the call itself. */
-function headStart(call: CallExpression): number {
-  let node = call.callee;
-  for (;;) {
-    while (node.type === 'ParenthesizedExpression') node = node.expression;
-    if (node.type !== 'MemberExpression') return call.start;
-    let object = node.object;
-    while (object.type === 'ParenthesizedExpression') object = object.expression;
-    if (object.type === 'CallExpression') return node.object.end;
-    node = object;
-  }
 }
 
 /** The UTF-16 offset of a 1-based line and column, as oxc counts its spans; -1 past the last line. */

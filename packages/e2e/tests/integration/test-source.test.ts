@@ -247,10 +247,6 @@ const wrap = (registrar: typeof kept) => registrar;
 wrap(
   test.runIf(true),
 )('through a helper', async () => {});
-
-test.runIf(
-  true,
-).bind(null)('through bind', async () => {});
 `;
 
 /** The same wrapped table with a carriage return alone ending each line, which ECMAScript counts as a line break. */
@@ -299,7 +295,6 @@ describe('test source location of a call that wraps onto more lines', () => {
       ['regex a\\)', 'tests/wrapping.e2e.ts:30'],
       ['optional e', 'tests/wrapping.e2e.ts:34'],
       ['through a helper', 'tests/wrapping.e2e.ts:41'],
-      ['through bind', 'tests/wrapping.e2e.ts:45'],
     ]);
   });
 

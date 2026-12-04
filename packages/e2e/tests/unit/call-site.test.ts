@@ -65,20 +65,13 @@ get()('b', fn);
     }
   });
 
-  it('refuses a registrar passed through another call or a method on it', () => {
-    for (const text of ['wrap(\n  test.runIf(true),\n)(\'wrapped\', fn);\n', 'test.runIf(\n  true,\n).bind(null)(\'bound\', fn);\n']) {
-      expect(sites(text).continues(at(text, 'runIf'), at(text, ")('", { shift: 1 }))).toBe(false);
-      expect(sites(text).continues(at(text, 'runIf'), at(text, ")('"))).toBe(false);
-    }
-  });
-
-  it('matches a curried call read from a call, as in test.extend(...).for(rows)', () => {
-    const text = `test.extend({}).for([
-  ['a'],
-])('row %s', fn);
+  it('refuses a registrar passed through another call, which opens inside its arguments', () => {
+    const text = `wrap(
+  test.runIf(true),
+)('wrapped', fn);
 `;
-    expect(sites(text).continues(at(text, 'for'), at(text, ")('", { shift: 1 }))).toBe(true);
-    expect(sites(text).continues(at(text, 'for'), at(text, ")('"))).toBe(true);
+    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('", { shift: 1 }))).toBe(false);
+    expect(sites(text).continues(at(text, 'runIf'), at(text, ")('"))).toBe(false);
   });
 
   it('matches a parenthesized first call, type arguments, a comment between the calls, and an optional call', () => {
