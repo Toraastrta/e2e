@@ -223,6 +223,7 @@ test.skipIf(
 
 const kept = test.runIf(true);
 kept('kept', () => {});
+kept('kept again', () => {});
 `;
     createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/wrapped.e2e.ts': wrapped });
     const { code, stdout, stderr } = await runBun([CLI, 'list', '--reporter', 'json', 'tests/wrapped.e2e.ts']);
@@ -233,6 +234,7 @@ kept('kept', () => {});
       ['row b\\)', 3],
       ['wrapped condition', 8],
       ['kept', 13],
+      ['kept again', 14],
     ]);
   });
 
