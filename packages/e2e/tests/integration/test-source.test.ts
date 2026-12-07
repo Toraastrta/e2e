@@ -201,10 +201,11 @@ describe('test source location of test.each and test.for rows', () => {
 });
 
 /**
- * A row table or a condition that wraps onto more lines. V8 places a curried
- * call such as `test.each(rows)(title, fn)` at its second call, the `])(`
- * line, so the row must take the line its first call opens on. A registrar
- * kept and called later, here or from a support module, keeps each call's line.
+ * A row table that wraps onto more lines. V8 places a curried call such as
+ * `test.each(rows)(title, fn)` at its second call, the `])(` line, so the row
+ * must take the line its first call opens on, and so must a table kept and
+ * called later in the same scope. A `skipIf` or `runIf` registrar keeps the
+ * line of each call, wrapped condition or not.
  */
 const WRAPPING = `import { test } from 'e2e';
 import { onlyHere } from '../support/only.ts';
@@ -250,6 +251,10 @@ wrap(
 wrap(
   test.runIf(true),
 ).bind(null)('through a helper and bind', async () => {});
+const table = test.each([
+  ['g'],
+]);
+table('kept table %s', async () => {});
 `;
 
 /** The same wrapped table with a carriage return alone ending each line, which ECMAScript counts as a line break. */
@@ -273,7 +278,7 @@ describe('test source location of a call that wraps onto more lines', () => {
     project.cleanup();
   });
 
-  it('points a wrapped test.each or skipIf at the line its call opens on, and a kept registrar at each call', async () => {
+  it('points a wrapped test.each at the line its call opens on, and a skipIf or runIf registrar at each call', async () => {
     const outcome = await execFileAsync(process.execPath, [CLI, 'run'], { cwd: project.dir, env }).catch(
       (error: { stdout?: string; stderr?: string }) => error,
     );
@@ -287,7 +292,7 @@ describe('test source location of a call that wraps onto more lines', () => {
     expect(wrapping.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
       ['row a', 'tests/wrapping.e2e.ts:4'],
       ['row b', 'tests/wrapping.e2e.ts:4'],
-      ['wrapped condition', 'tests/wrapping.e2e.ts:9'],
+      ['wrapped condition', 'tests/wrapping.e2e.ts:11'],
       ['own line c', 'tests/wrapping.e2e.ts:13'],
       ['kept first', 'tests/wrapping.e2e.ts:19'],
       ['kept second', 'tests/wrapping.e2e.ts:20'],
@@ -299,6 +304,7 @@ describe('test source location of a call that wraps onto more lines', () => {
       ['optional e', 'tests/wrapping.e2e.ts:34'],
       ['through a helper', 'tests/wrapping.e2e.ts:41'],
       ['through a helper and bind', 'tests/wrapping.e2e.ts:44'],
+      ['kept table g', 'tests/wrapping.e2e.ts:45'],
     ]);
   });
 

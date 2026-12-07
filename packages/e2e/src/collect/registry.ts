@@ -1,7 +1,6 @@
 /** Synchronous registration during module evaluation. */
 
 import { realPath } from './real-path.ts';
-import { CallSites, declarationFrames } from './call-site.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
@@ -167,8 +166,6 @@ class Collector {
   private readonly groups: GroupNode[] = [];
   /** Real path of the module being collected, the file a test's source prefers. */
   private readonly moduleFile: string | undefined;
-  /** Curried calls of the files this collection's curried registrars are called from. */
-  readonly callSites = new CallSites();
 
   constructor(
     moduleFile: string | undefined,
@@ -216,7 +213,7 @@ class Collector {
    * parameter, unless `namedBy` says which function and parameter name them:
    * a `test.each` row runs a wrapper, and the body it wraps takes the
    * fixtures after the row. `frames` is the stack its source is read from,
-   * when the caller already chose it (`declarationFrames`).
+   * when the caller already chose it (`rowFrames`).
    */
   registerTest(
     kind: 'test' | 'setup',
@@ -726,9 +723,23 @@ function userFrames(): SourceLocation[] {
   return stackLocations().filter(({ file }) => !RUNNER_ROOTS.some((root) => file.startsWith(root)) && !file.startsWith('node:'));
 }
 
-/** The stack a curried registrar's test reads its source from: `opened`'s when its second call continues that expression. */
-function curriedFrames(opened: readonly SourceLocation[]): readonly SourceLocation[] {
-  return declarationFrames(opened, userFrames(), collectorSlot.get(globalThis)?.callSites);
+/**
+ * The frames a `test.each` or `test.for` row reads its source from. V8 and
+ * JavaScriptCore place `test.each(rows)(title, fn)` at its second call, the
+ * `])(` line of a table that wraps; the rows take the table's own call,
+ * `opened`, when both calls come from the same function call in the same
+ * file. A table made in a helper or another module keeps the second call's.
+ */
+function rowFrames(opened: readonly SourceLocation[]): readonly SourceLocation[] {
+  const frames = userFrames();
+  const [opening, ...openingCallers] = opened;
+  const [call, ...callers] = frames;
+  if (opening === undefined || call === undefined || opening.file !== call.file) return frames;
+  const sameCallers = callers.length === openingCallers.length && callers.every(({ file, line, column }, index) => {
+    const other = openingCallers[index]!;
+    return file === other.file && line === other.line && column === other.column;
+  });
+  return sameCallers ? [opening, ...callers] : frames;
 }
 
 /**
@@ -852,15 +863,15 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
       : options.skip !== undefined && options.skip !== false ? 'skip' : 'normal';
     return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy, frames);
   };
-  /** The `test()` call forms; `opened` is the stack of `test.skipIf()` or `test.runIf()` when one returned it; a plain `test()` leaves its source to `registerTest`. */
-  const registrar = (api: string, skip?: boolean | 'fixme', opened?: readonly SourceLocation[]): TestRegistrar<object> => (
+  /** The `test()` call forms. */
+  const registrar = (api: string, skip?: boolean | 'fixme'): TestRegistrar<object> => (
     title: string,
     optionsOrFn: TestOptions | TestBody,
     maybeFn?: TestBody,
   ): TestCase => {
     requireCollector(api);
     const { options, fn } = normalizeArgs(optionsOrFn, maybeFn);
-    return registerOne(api, skip, title, options, fn, undefined, opened === undefined ? undefined : curriedFrames(opened));
+    return registerOne(api, skip, title, options, fn);
   };
   const testFunction = registrar('test()');
 
@@ -883,7 +894,7 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
       requireCollector(api);
       const { options, fn: body } = normalizeArgs(optionsOrFn, maybeFn);
       if (typeof body !== 'function') throw new CollectionError('test body must be a function');
-      const frames = curriedFrames(opened);
+      const frames = rowFrames(opened);
       return Array.from(rows, (row, index) => {
         const args: unknown[] = spreadRows ? [...(row as unknown[])] : [row];
         const rowTitle = typeof title === 'string' ? formatEachTitle(title, row, index) : title;
@@ -971,10 +982,10 @@ function createTestAPI(chain: readonly FixtureDefinition[]): TestAPI {
     },
     step: runTestStep,
     skipIf(condition: unknown): TestRegistrar<object> {
-      return registrar('test.skipIf()', readCondition('test.skipIf()', condition), userFrames());
+      return registrar('test.skipIf()', readCondition('test.skipIf()', condition));
     },
     runIf(condition: unknown): TestRegistrar<object> {
-      return registrar('test.runIf()', !readCondition('test.runIf()', condition), userFrames());
+      return registrar('test.runIf()', !readCondition('test.runIf()', condition));
     },
     each(rows: unknown): EachRegistrar<unknown[]> {
       return eachRegistrar('test.each()', readRows('test.each()', rows), true);

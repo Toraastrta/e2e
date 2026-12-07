@@ -208,7 +208,7 @@ for (const title of ['one', 'two', 'three']) {
     }
   });
 
-  it('points a wrapped test.each or skipIf at the line its call opens on, and a kept registrar at each call', async () => {
+  it('points a wrapped test.each at the line its call opens on, and a skipIf or runIf registrar at each call', async () => {
     // JavaScriptCore places the second call of `test.each(rows)(title, fn)` at the `)` before it, one column before V8.
     const wrapped = `import { test } from 'e2e';
 
@@ -239,11 +239,11 @@ test.runIf(
     expect(pairs.map((pair) => [pair.title, pair.source?.line])).toEqual([
       ['row a', 3],
       ['row b\\)', 3],
-      ['wrapped condition', 8],
+      ['wrapped condition', 10],
       ['kept', 13],
       ['kept again', 14],
       ['through a helper and bind', 18],
-      ['bound', 19],
+      ['bound', 21],
     ]);
   });
 
