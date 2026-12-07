@@ -2,6 +2,7 @@ import { describe, expect as vexpect, it } from 'vitest';
 import { z } from 'zod';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import type { WebResponse } from '@e2e-dev/core/lib/types';
 
 /** A response as `request` returns it; only `url` and `status` matter to toBeOK. */
@@ -14,6 +15,15 @@ function response(status: number, url = 'https://api.test/orders'): WebResponse 
     json: async <T>() => ({}) as T,
     text: async () => '',
   };
+}
+
+function thrownBy(fn: () => void): Error {
+  try {
+    fn();
+  } catch (error) {
+    return error as Error;
+  }
+  return vexpect.fail('expected assertion to fail');
 }
 
 function failsWith(fn: () => void, pattern: RegExp): void {
@@ -387,6 +397,46 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(tag).toHaveProperty('label.length', 4), /expected property "label.length" of .* to equal 4, got 3/);
     failsWith(() => e2eExpect(tag).toHaveProperty('none.length'), /to have property "none.length"$/);
     failsWith(() => e2eExpect(undefined).toHaveProperty('length'), /to have property "length"/);
+  });
+
+  it('prints NaN, -0, Infinity, undefined items, maps, sets, and dates as they are', () => {
+    const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+    failsWith(() => e2eExpect(Number.parseFloat('$0.00')).toBe(0), exact('expected NaN to be 0'));
+    failsWith(() => e2eExpect(0).toBe(-0 as never), exact('expected 0 to be -0'));
+    failsWith(() => e2eExpect({ total: Number.POSITIVE_INFINITY }).toEqual({ total: 1 }), exact('expected {"total":Infinity} to equal {"total":1}'));
+    failsWith(() => e2eExpect([-0]).toEqual([0]), exact('expected [-0] to equal [0]'));
+    failsWith(() => e2eExpect([undefined]).toEqual([null]), exact('expected [undefined] to equal [null]'));
+    failsWith(() => e2eExpect(new Map([['qty', 1]])).toEqual(new Map([['qty', 2]])), exact("expected Map(1) { 'qty' => 1 } to equal Map(1) { 'qty' => 2 }"));
+    failsWith(() => e2eExpect({ tags: new Set(['a']) }).toEqual({ tags: new Set(['b']) }), exact("expected {\"tags\":Set(1) { 'a' }} to equal {\"tags\":Set(1) { 'b' }}"));
+    failsWith(() => e2eExpect(new Date(0)).toEqual('1970-01-01T00:00:00.000Z'), exact('expected 1970-01-01T00:00:00.000Z to equal "1970-01-01T00:00:00.000Z"'));
+    failsWith(() => e2eExpect([1]).toContain(Number.NaN), exact('expected [1] to contain NaN'));
+    failsWith(
+      () => e2eExpect({ a: Number.POSITIVE_INFINITY }).toHaveProperty('a', Number.NEGATIVE_INFINITY),
+      exact('expected property "a" of {"a":Infinity} to equal -Infinity, got Infinity'),
+    );
+    // A string spelled like the text spliced in stays a string.
+    failsWith(() => e2eExpect(['NaN', 'undefined']).toEqual([Number.NaN]), exact('expected ["NaN","undefined"] to equal [NaN]'));
+    // An object with its own `toJSON` still prints as JSON, so fields it leaves out stay out.
+    const account = { user: 'ada', password: 'hunter2', toJSON: () => ({ user: 'ada' }) };
+    failsWith(() => e2eExpect(account).toEqual({}), exact('expected {"user":"ada"} to equal {}'));
+    class Vault extends Map<string, string> {
+      toJSON() {
+        return { redacted: true };
+      }
+    }
+    failsWith(() => e2eExpect(new Vault([['pw', 'hunter2']])).toEqual({}), exact('expected {"redacted":true} to equal {}'));
+    const due = Object.assign(new Date(0), { toJSON: () => 'REDACTED' });
+    failsWith(() => e2eExpect({ due }).toEqual({}), exact('expected {"due":"REDACTED"} to equal {}'));
+    // Inside a printed map or set too.
+    failsWith(() => e2eExpect(new Map([['a', account]])).toEqual(new Map()), exact("expected Map(1) { 'a' => {\"user\":\"ada\"} } to equal Map(0) {}"));
+    failsWith(() => e2eExpect(new Set([account])).toEqual(new Set()), exact('expected Set(1) { {"user":"ada"} } to equal Set(0) {}'));
+  });
+
+  it('redacts a secret inside a map or set it prints', () => {
+    const { redact } = new SecretLedger([['token', "s3cr'et\"value"]]);
+    const message = thrownBy(() => e2eExpect({ tokens: new Set(["s3cr'et\"value"]) }).toEqual(new Map([['t', "s3cr'et\"value"]]))).message;
+    vexpect(redact(message)).toContain('<secret:token>');
+    vexpect(redact(message)).not.toContain('s3cr');
   });
 });
 

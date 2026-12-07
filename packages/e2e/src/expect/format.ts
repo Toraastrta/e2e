@@ -1,5 +1,6 @@
 /** How a value reads in a value matcher's failure message. */
 
+import { randomUUID } from 'node:crypto';
 import { inspect, types } from 'node:util';
 import { isAsymmetric } from '@vitest/expect';
 import type { AsymmetricMatcher } from '@e2e-dev/core/lib/types';
@@ -74,20 +75,47 @@ export function format(value: unknown): string {
 /** `format`, inside the errors in `open`: one of them met again reads `[Circular]`. */
 function formatWithin(value: unknown, open: Set<Error>): string {
   if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') return formatNumber(value);
   if (typeof value === 'bigint') return `${value}n`;
   if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`;
   if (typeof value === 'symbol') return value.toString();
   if (isAsymmetric(value)) return describeMatcher(value);
   if (types.isRegExp(value)) return String(value);
   if (isError(value)) return describeError(value, open);
+  if (printsAsOther(value)) {
+    const inspected = tryInspect(value, true);
+    if (inspected !== undefined) return inspected;
+  }
   try {
-    const json = JSON.stringify(value, (_key, nested: unknown) => {
+    // What JSON would print as another value is spliced in as text: `{"total":NaN}`, `[undefined]`, `{"m":Map(1) { 'a' => 1 }}`.
+    let nonce = '';
+    const spliced: string[] = [];
+    const splice = (text: string): string => {
+      nonce ||= randomUUID();
+      return `${nonce}${spliced.push(text) - 1}`;
+    };
+    const json = JSON.stringify(value, function (this: unknown, key, nested: unknown) {
       if (typeof nested === 'bigint') return `${nested}n`;
       if (isAsymmetric(nested)) return describeMatcher(nested);
       // An Error has no enumerable properties, so it would print as {}.
-      return isError(nested) ? describeError(nested, open) : nested;
+      if (isError(nested)) return describeError(nested, open);
+      if (typeof nested === 'number' && formatNumber(nested) !== JSON.stringify(nested)) return splice(formatNumber(nested));
+      // A date as it was before `toJSON`, read without calling a getter again.
+      const descriptor = Object.getOwnPropertyDescriptor(this, key);
+      const raw = descriptor !== undefined && 'value' in descriptor ? (descriptor.value as unknown) : nested;
+      if (printsAsOther(raw)) {
+        const inspected = tryInspect(raw, true);
+        if (inspected !== undefined) return splice(inspected);
+      }
+      // JSON writes `null` for an item it cannot write, and for a hole.
+      if (Array.isArray(this) && (nested === undefined || typeof nested === 'function' || typeof nested === 'symbol')) {
+        return splice(formatWithin(nested, open));
+      }
+      return nested;
     });
-    if (json !== undefined) return json;
+    if (json !== undefined) {
+      return spliced.length === 0 ? json : json.replace(new RegExp(`"${nonce}(\\d+)"`, 'g'), (_match, index: string) => spliced[Number(index)]!);
+    }
   } catch {
     // fall through
   }
@@ -97,6 +125,25 @@ function formatWithin(value: unknown, open: Set<Error>): string {
     // no conversion to text: an object without a prototype, or one whose `toString` throws
     return '[object Object]';
   }
+}
+
+/** `-0`, `NaN`, and `Infinity` as written, where JSON prints `0` and `null`. */
+function formatNumber(value: number): string {
+  return Object.is(value, -0) ? '-0' : String(value);
+}
+
+/**
+ * A map or set, which JSON prints as `{}`, or a date, which it prints as a
+ * string. One with a `toJSON` of its own keeps it: it may leave fields out.
+ */
+function printsAsOther(value: unknown): boolean {
+  return (types.isDate(value) || types.isMap(value) || types.isSet(value)) && !hasOwnToJSON(value);
+}
+
+/** Whether `value` has a `toJSON` other than a date's own. */
+function hasOwnToJSON(value: unknown): boolean {
+  const toJSON = dataProperty(value, 'toJSON', GETTER);
+  return toJSON !== undefined && toJSON !== Date.prototype.toJSON;
 }
 
 /** An object that inspects as `text`. */
@@ -109,12 +156,14 @@ function inspectsAs(text: () => string): object {
  * description and an error as `format` prints it, without its stack. Arrays,
  * plain objects, class instances, maps, and sets are copied, with their
  * holes, `undefined` properties, symbol keys, and getters; any other object
- * stays as it is.
+ * stays as it is. With `json`, a value with its own `toJSON` prints as
+ * `format` prints it, so fields it leaves out stay out.
  */
-function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
+function forInspect(value: unknown, seen: Map<object, unknown>, json: boolean): unknown {
   if (typeof value !== 'object' || value === null) return value;
   if (isAsymmetric(value)) return inspectsAs(() => describeMatcher(value));
   if (isError(value)) return inspectsAs(() => format(value));
+  if (json && hasOwnToJSON(value)) return inspectsAs(() => format(value));
   const known = seen.get(value);
   if (known !== undefined) return known;
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -123,13 +172,13 @@ function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
     const copy = Object.setPrototypeOf(new Map<unknown, unknown>(), prototype as object | null) as Map<unknown, unknown>;
     seen.set(value, copy);
     // The built-in walk: an iterator the value overrides may throw, and the failure to report is the matcher's.
-    Map.prototype.forEach.call(value, (nested: unknown, key: unknown) => Map.prototype.set.call(copy, forInspect(key, seen), forInspect(nested, seen)));
+    Map.prototype.forEach.call(value, (nested: unknown, key: unknown) => Map.prototype.set.call(copy, forInspect(key, seen, json), forInspect(nested, seen, json)));
     return copy;
   }
   if (types.isSet(value)) {
     const copy = Object.setPrototypeOf(new Set<unknown>(), prototype as object | null) as Set<unknown>;
     seen.set(value, copy);
-    Set.prototype.forEach.call(value, (nested: unknown) => Set.prototype.add.call(copy, forInspect(nested, seen)));
+    Set.prototype.forEach.call(value, (nested: unknown) => Set.prototype.add.call(copy, forInspect(nested, seen, json)));
     return copy;
   }
   // A copy made from the prototype has no internal slots and no private fields, so only an object without them is copied.
@@ -143,7 +192,7 @@ function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === undefined) continue;
     // Defining the length leaves holes, so an index that is not an own key stays a hole.
-    Object.defineProperty(copy, key, 'value' in descriptor ? { ...descriptor, value: forInspect(descriptor.value, seen) } : descriptor);
+    Object.defineProperty(copy, key, 'value' in descriptor ? { ...descriptor, value: forInspect(descriptor.value, seen, json) } : descriptor);
   }
   return copy;
 }
@@ -156,8 +205,13 @@ function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
  * which the secret ledger knows as a spelling.
  */
 export function formatStrict(value: unknown): string {
+  return tryInspect(value) ?? format(value);
+}
+
+/** `formatStrict` without its fallback: `undefined` when `inspect` throws. `json` keeps each `toJSON`. */
+function tryInspect(value: unknown, json = false): string | undefined {
   try {
-    return inspect(forInspect(value, new Map()), {
+    return inspect(forInspect(value, new Map(), json), {
       depth: 8,
       compact: true,
       breakLength: Infinity,
@@ -166,6 +220,6 @@ export function formatStrict(value: unknown): string {
     });
   } catch {
     // `inspect` reads `Symbol.toStringTag` and the like, and a getter there may throw: the failure to report is the matcher's.
-    return format(value);
+    return undefined;
   }
 }

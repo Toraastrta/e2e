@@ -814,6 +814,12 @@ expect(created, 'the company exists through the API').toBeTruthy();
 A [locator](#locator-matchers) or `screen` expectation takes a message the
 same way. A `browser` expectation takes none; its failure names the matcher.
 
+From `e2e` 0.27.0, value matchers and `toThrow` print `NaN`, `-0`,
+`Infinity`, an array's `undefined` item, a `Map`, a `Set`, and a `Date` as
+they are, unless the value has a `toJSON` of its own: `expected NaN to be 0`,
+`expected Map(1) { 'qty' => 1 } to equal Map(1) { 'qty' => 2 }`. Earlier
+releases print them as JSON writes them: `null`, `0`, `{}`, and a string.
+
 #### Not included
 
 `toBeNaN` and `expect.extend` are not part of `expect`. `toBe(NaN)` passes
