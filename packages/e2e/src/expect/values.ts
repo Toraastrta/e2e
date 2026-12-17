@@ -24,9 +24,16 @@ function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
 }
 
-/** A RegExp or a URL has no enumerable keys by default, so a subset check alone would accept any value. */
+/**
+ * A built-in such as a RegExp, URL, Headers or boxed number keeps its state outside enumerable keys,
+ * so a subset check would accept any value. Plain objects and class instances report `[object Object]`
+ * and keep the subset check.
+ */
 function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
-  return types.isRegExp(expected) || expected instanceof URL ? vitestExpect().equals(actual, expected) : undefined;
+  if (typeof expected !== 'object' || expected === null || Array.isArray(expected) || isError(expected)) return undefined;
+  if (Object.keys(expected).length > 0 || Object.prototype.toString.call(expected) === '[object Object]') return undefined;
+  const { equals, iterableEquality } = vitestExpect();
+  return equals(actual, expected, [iterableEquality]);
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */

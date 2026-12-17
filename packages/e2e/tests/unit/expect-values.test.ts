@@ -367,6 +367,21 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/checkout') }), /to match object/);
   });
 
+  it('toMatchObject compares a keyless built-in as toEqual does', () => {
+    const request = { query: new URLSearchParams('page=2'), headers: new Headers({ accept: 'text/html' }) };
+    e2eExpect(request).toMatchObject({ query: new URLSearchParams('page=2'), headers: new Headers({ accept: 'text/html' }) });
+    e2eExpect(request).not.toMatchObject({ query: new URLSearchParams('page=3') });
+    e2eExpect({ total: new Number(3) }).not.toMatchObject({ total: new Number(4) });
+    for (const expected of [new URLSearchParams('page=2'), new Headers(), new Number(3), new ArrayBuffer(2)]) {
+      failsWith(() => e2eExpect({ value: null }).toMatchObject({ value: expected }), /to match object/);
+    }
+  });
+
+  it('toMatchObject still matches a plain object, a Date and an Error as before', () => {
+    e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
+    e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });
+  });
+
   it('toHaveLength reads a length', () => {
     e2eExpect('abc').toHaveLength(3);
     e2eExpect([1, 2]).toHaveLength(2);
