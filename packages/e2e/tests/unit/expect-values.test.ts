@@ -377,6 +377,13 @@ describe('value matchers', () => {
     }
   });
 
+  it('toMatchObject still compares a RegExp or a URL by value when it carries enumerable keys', () => {
+    const route = { path: Object.assign(/cart/, { label: 'cart' }), link: Object.assign(new URL('https://shop.test/cart'), { label: 'cart' }) };
+    e2eExpect(route).toMatchObject({ path: Object.assign(/cart/, { label: 'cart' }), link: Object.assign(new URL('https://shop.test/cart'), { label: 'cart' }) });
+    e2eExpect(route).not.toMatchObject({ path: Object.assign(/checkout/, { label: 'cart' }) });
+    e2eExpect(route).not.toMatchObject({ link: Object.assign(new URL('https://shop.test/checkout'), { label: 'cart' }) });
+  });
+
   it('toMatchObject still matches a plain object, a Date and an Error as before', () => {
     e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
     e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });

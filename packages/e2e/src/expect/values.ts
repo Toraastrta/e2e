@@ -27,12 +27,13 @@ function fail(message: string): never {
 /**
  * A built-in such as a RegExp, URL, Headers or boxed number keeps its state outside enumerable keys,
  * so a subset check would accept any value. Plain objects and class instances report `[object Object]`
- * and keep the subset check.
+ * and keep the subset check. A RegExp or URL compares by value even with enumerable keys added.
  */
 function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
+  const { equals, iterableEquality } = vitestExpect();
+  if (types.isRegExp(expected) || expected instanceof URL) return equals(actual, expected);
   if (typeof expected !== 'object' || expected === null || Array.isArray(expected) || isError(expected)) return undefined;
   if (Object.keys(expected).length > 0 || Object.prototype.toString.call(expected) === '[object Object]') return undefined;
-  const { equals, iterableEquality } = vitestExpect();
   return equals(actual, expected, [iterableEquality]);
 }
 
