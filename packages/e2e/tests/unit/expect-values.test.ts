@@ -387,6 +387,14 @@ describe('value matchers', () => {
   it('toMatchObject still matches a plain object, a Date and an Error as before', () => {
     e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
     e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });
+    const tagged = { [Symbol.toStringTag]: 'Record' };
+    e2eExpect({ ...tagged, id: 1 }).toMatchObject(tagged);
+  });
+
+  it('toMatchObject keeps subset rules inside a Set or Map nested in another', () => {
+    e2eExpect(new Set([new Set([{ id: 1, extra: true }])])).toMatchObject(new Set([new Set([{ id: 1 }])]));
+    e2eExpect(new Map([['cart', new Map([['line', { sku: 'a', qty: 2 }]])]])).toMatchObject(new Map([['cart', new Map([['line', { sku: 'a' }]])]]));
+    e2eExpect(new Map([['cart', new Set([{ sku: 'a', qty: 2 }])]])).toMatchObject(new Map([['cart', new Set([{ sku: 'a' }])]]));
   });
 
   it('toHaveLength reads a length', () => {

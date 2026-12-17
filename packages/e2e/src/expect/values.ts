@@ -26,15 +26,23 @@ function fail(message: string): never {
 
 /**
  * A built-in such as a RegExp, URL, Headers or boxed number keeps its state outside enumerable keys,
- * so a subset check would accept any value. Plain objects and class instances report `[object Object]`
- * and keep the subset check. A RegExp or URL compares by value even with enumerable keys added.
+ * so a subset check would accept any value. A RegExp or URL compares by value even with enumerable keys added.
  */
 function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
   const { equals, iterableEquality } = vitestExpect();
   if (types.isRegExp(expected) || expected instanceof URL) return equals(actual, expected);
-  if (typeof expected !== 'object' || expected === null || Array.isArray(expected) || isError(expected)) return undefined;
-  if (Object.keys(expected).length > 0 || Object.prototype.toString.call(expected) === '[object Object]') return undefined;
-  return equals(actual, expected, [iterableEquality]);
+  return isKeylessBuiltIn(expected) ? equals(actual, expected, [iterableEquality]) : undefined;
+}
+
+/**
+ * Plain objects, including ones with a `Symbol.toStringTag`, and class instances keep the subset check.
+ * Error, Set and Map skip it already, and a Set or Map nested in another keeps subset rules for its members.
+ */
+function isKeylessBuiltIn(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length > 0) return false;
+  if (isError(value) || types.isSet(value) || types.isMap(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype !== Object.prototype && prototype !== null && Object.prototype.toString.call(value) !== '[object Object]';
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
