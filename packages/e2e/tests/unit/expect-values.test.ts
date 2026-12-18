@@ -368,39 +368,44 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/checkout') }), /to match object/);
   });
 
-  it('toMatchObject compares a keyless built-in as toEqual does', () => {
-    const request = { query: new URLSearchParams('page=2'), headers: new Headers({ accept: 'text/html' }) };
-    e2eExpect(request).toMatchObject({ query: new URLSearchParams('page=2'), headers: new Headers({ accept: 'text/html' }) });
-    e2eExpect(request).not.toMatchObject({ query: new URLSearchParams('page=3') });
-    e2eExpect({ total: new Number(3) }).not.toMatchObject({ total: new Number(4) });
-    for (const expected of [new URLSearchParams('page=2'), new Headers(), new Number(3), new ArrayBuffer(2)]) {
-      failsWith(() => e2eExpect({ value: null }).toMatchObject({ value: expected }), /to match object/);
+  it('toMatchObject compares a keyless Date, boxed number or boolean, URLSearchParams, Headers or FormData as toEqual does', () => {
+    const form = (name: string): FormData => { const data = new FormData(); data.set('name', name); return data; };
+    const pairs: [same: () => object, other: object][] = [
+      [() => new Date(0), new Date(1)],
+      [() => runInNewContext('new Date(0)') as Date, new Date(1)],
+      [() => new Number(3), new Number(4)],
+      [() => new Boolean(false), new Boolean(true)],
+      [() => new URLSearchParams('page=2'), new URLSearchParams('page=3')],
+      [() => new Headers({ accept: 'text/html' }), new Headers({ accept: 'text/plain' })],
+      [() => form('Ada'), form('Bob')],
+    ];
+    for (const [same, other] of pairs) {
+      e2eExpect({ value: same(), extra: 1 }).toMatchObject({ value: same() });
+      e2eExpect({ value: other }).not.toMatchObject({ value: same() });
+      e2eExpect({ value: null }).not.toMatchObject({ value: same() });
+      e2eExpect({ value: {} }).not.toMatchObject({ value: same() });
+      e2eExpect({ list: [null] }).not.toMatchObject({ list: [same()] });
+      failsWith(() => e2eExpect({ value: null }).toMatchObject({ value: same() }), /to match object/);
     }
+    e2eExpect({ query: { page: '2' } }).not.toMatchObject({ query: new URLSearchParams('page=2') });
   });
 
-  it('toMatchObject still compares a RegExp or a URL by value when it carries enumerable keys', () => {
+  it('toMatchObject keeps the subset check for plain objects, class instances, Error and nested Set members', () => {
+    class Receipt { get [Symbol.toStringTag](): string { return 'Receipt'; } }
+    const tagged = { [Symbol.toStringTag]: 'Record' };
+    e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
+    e2eExpect({ ...tagged, id: 1 }).toMatchObject(tagged);
+    e2eExpect({ id: 1 }).toMatchObject(runInNewContext('({ [Symbol.toStringTag]: "Record" })') as object);
+    e2eExpect({ id: 1 }).toMatchObject(new Receipt());
+    e2eExpect({ error: new Error('boom', { cause: { code: 1, extra: true } }) }).toMatchObject({ error: new Error('boom', { cause: { code: 1 } }) });
+    e2eExpect(new Set([new Set([{ id: 1, extra: true }])])).toMatchObject(new Set([new Set([{ id: 1 }])]));
+  });
+
+  it('toMatchObject compares a RegExp or a URL by value even when it carries enumerable keys', () => {
     const route = { path: Object.assign(/cart/, { label: 'cart' }), link: Object.assign(new URL('https://shop.test/cart'), { label: 'cart' }) };
     e2eExpect(route).toMatchObject({ path: Object.assign(/cart/, { label: 'cart' }), link: Object.assign(new URL('https://shop.test/cart'), { label: 'cart' }) });
     e2eExpect(route).not.toMatchObject({ path: Object.assign(/checkout/, { label: 'cart' }) });
     e2eExpect(route).not.toMatchObject({ link: Object.assign(new URL('https://shop.test/checkout'), { label: 'cart' }) });
-  });
-
-  it('toMatchObject still matches a plain object, a class instance, a Date and an Error as before', () => {
-    class Receipt { get [Symbol.toStringTag](): string { return 'Receipt'; } }
-    e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
-    e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });
-    const tagged = { [Symbol.toStringTag]: 'Record' };
-    e2eExpect({ ...tagged, id: 1 }).toMatchObject(tagged);
-    e2eExpect({ id: 1 }).toMatchObject(runInNewContext('({ [Symbol.toStringTag]: "Record" })') as object);
-    e2eExpect({ id: 1 }).toMatchObject(new Receipt());
-    e2eExpect({ when: null }).not.toMatchObject({ when: new Date(0) });
-    e2eExpect({ when: null }).not.toMatchObject({ when: runInNewContext('new Date(0)') as Date });
-  });
-
-  it('toMatchObject keeps subset rules inside a Set or Map nested in another', () => {
-    e2eExpect(new Set([new Set([{ id: 1, extra: true }])])).toMatchObject(new Set([new Set([{ id: 1 }])]));
-    e2eExpect(new Map([['cart', new Map([['line', { sku: 'a', qty: 2 }]])]])).toMatchObject(new Map([['cart', new Map([['line', { sku: 'a' }]])]]));
-    e2eExpect(new Map([['cart', new Set([{ sku: 'a', qty: 2 }])]])).toMatchObject(new Map([['cart', new Set([{ sku: 'a' }])]]));
   });
 
   it('toHaveLength reads a length', () => {

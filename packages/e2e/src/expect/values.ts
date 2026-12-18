@@ -25,24 +25,25 @@ function fail(message: string): never {
 }
 
 /**
- * A built-in such as a RegExp, URL, Headers or boxed number keeps its state outside enumerable keys,
- * so a subset check would accept any value. A RegExp or URL compares by value even with enumerable keys added.
+ * A subset check walks the enumerable keys of `expected`, so for a value whose state is not in its keys
+ * it accepts any non-iterable value. RegExp and URL always compare by value; the built-ins in `isKeylessValue` do when they carry no keys.
  */
 function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
   const { equals, iterableEquality } = vitestExpect();
   if (types.isRegExp(expected) || expected instanceof URL) return equals(actual, expected);
-  return isKeylessBuiltIn(expected) ? equals(actual, expected, [iterableEquality]) : undefined;
+  return isKeylessValue(expected) ? equals(actual, expected, [iterableEquality]) : undefined;
 }
 
 /**
- * Known built-ins only, so plain objects, class instances, and the Set, Map and Error members that
- * other testers walk keep the subset check. A built-in with enumerable keys also keeps it, as on main.
+ * Built-ins that `toEqual` compares by their contents. Other objects keep the subset check.
+ * `Headers` and `FormData` are missing on Node 22 with `--no-experimental-fetch`, hence the `typeof` checks.
  */
-function isKeylessBuiltIn(value: unknown): boolean {
+function isKeylessValue(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Object.keys(value).length > 0) return false;
-  return types.isDate(value) || types.isBoxedPrimitive(value) || types.isAnyArrayBuffer(value) || types.isArrayBufferView(value)
-    || types.isPromise(value) || types.isWeakMap(value) || types.isWeakSet(value)
-    || value instanceof URLSearchParams || value instanceof Headers || value instanceof FormData || value instanceof Blob;
+  return types.isDate(value) || types.isNumberObject(value) || types.isBooleanObject(value)
+    || value instanceof URLSearchParams
+    || (typeof Headers === 'function' && value instanceof Headers)
+    || (typeof FormData === 'function' && value instanceof FormData);
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
