@@ -385,13 +385,16 @@ describe('value matchers', () => {
     e2eExpect(route).not.toMatchObject({ link: Object.assign(new URL('https://shop.test/checkout'), { label: 'cart' }) });
   });
 
-  it('toMatchObject still matches a plain object, a Date and an Error as before', () => {
+  it('toMatchObject still matches a plain object, a class instance, a Date and an Error as before', () => {
+    class Receipt { get [Symbol.toStringTag](): string { return 'Receipt'; } }
     e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
     e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });
     const tagged = { [Symbol.toStringTag]: 'Record' };
     e2eExpect({ ...tagged, id: 1 }).toMatchObject(tagged);
     e2eExpect({ id: 1 }).toMatchObject(runInNewContext('({ [Symbol.toStringTag]: "Record" })') as object);
+    e2eExpect({ id: 1 }).toMatchObject(new Receipt());
     e2eExpect({ when: null }).not.toMatchObject({ when: new Date(0) });
+    e2eExpect({ when: null }).not.toMatchObject({ when: runInNewContext('new Date(0)') as Date });
   });
 
   it('toMatchObject keeps subset rules inside a Set or Map nested in another', () => {

@@ -35,14 +35,14 @@ function keylessEquality(actual: unknown, expected: unknown): boolean | undefine
 }
 
 /**
- * Plain objects from any realm, including ones with a `Symbol.toStringTag`, and class instances keep the subset check.
- * Error, Date, Set and Map skip it already, and a Set or Map nested in another keeps subset rules for its members.
+ * Known built-ins only, so plain objects, class instances, and the Set, Map and Error members that
+ * other testers walk keep the subset check. A built-in with enumerable keys also keeps it, as on main.
  */
 function isKeylessBuiltIn(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length > 0) return false;
-  if (isError(value) || types.isDate(value) || types.isSet(value) || types.isMap(value)) return false;
-  const prototype: object | null = Object.getPrototypeOf(value);
-  return prototype !== null && Object.getPrototypeOf(prototype) !== null && Object.prototype.toString.call(value) !== '[object Object]';
+  if (typeof value !== 'object' || value === null || Object.keys(value).length > 0) return false;
+  return types.isDate(value) || types.isBoxedPrimitive(value) || types.isAnyArrayBuffer(value) || types.isArrayBufferView(value)
+    || types.isPromise(value) || types.isWeakMap(value) || types.isWeakSet(value)
+    || value instanceof URLSearchParams || value instanceof Headers || value instanceof FormData || value instanceof Blob;
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
