@@ -212,10 +212,11 @@ describe('value matchers', () => {
     ];
     for (const [same, other] of pairs) {
       e2eExpect({ value: same(), extra: 1 }).toMatchObject({ value: same() });
-      e2eExpect({ value: other }).not.toMatchObject({ value: same() });
+      e2eExpect({ byKey: new Map([['a', other]]) }).not.toMatchObject({ byKey: new Map([['a', same()]]) });
       e2eExpect({ list: [null] }).not.toMatchObject({ list: [same()] });
     }
     e2eExpect({ query: { page: '2' } }).not.toMatchObject({ query: new URLSearchParams('page=2') });
+    e2eExpect({ tag: 1, extra: true }).toMatchObject(Object.assign(new Number(3), { tag: 1 }));
     e2eExpect({ value: { other: 1 } }).toMatchObject({ value: {} });
     class Receipt { total(): number { return 1; } }
     e2eExpect({ id: 1 }).toMatchObject(new Receipt());

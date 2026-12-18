@@ -26,8 +26,9 @@ function fail(message: string): never {
 }
 
 /**
- * A subset check walks the enumerable keys of `expected`, so for a value whose state is not in its keys
- * it accepts any non-iterable value. RegExp and URL always compare by value; the built-ins in `isKeylessValue` do when they carry no keys.
+ * A subset check walks the enumerable keys of `expected`, so for a value whose state is not in its keys it finds
+ * nothing to compare and accepts `null`, a plain object or an array. RegExp and URL always compare by value; the
+ * built-ins in `isKeylessValue` do when they carry no keys. Inside a `Set` or `Map` this runs before `iterableEquality`, hence passing it here.
  */
 function keylessEquality(actual: unknown, expected: unknown): boolean | undefined {
   const { equals, iterableEquality } = vitestExpect();
@@ -40,11 +41,12 @@ function keylessEquality(actual: unknown, expected: unknown): boolean | undefine
  * `Headers` and `FormData` are missing on Node 22 with `--no-experimental-fetch`, hence the `typeof` checks.
  */
 function isKeylessValue(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Object.keys(value).length > 0) return false;
-  return types.isDate(value) || types.isNumberObject(value) || types.isBooleanObject(value)
+  if (typeof value !== 'object' || value === null) return false;
+  const builtIn = types.isDate(value) || types.isNumberObject(value) || types.isBooleanObject(value)
     || value instanceof URLSearchParams
     || (typeof Headers === 'function' && value instanceof Headers)
     || (typeof FormData === 'function' && value instanceof FormData);
+  return builtIn && Object.keys(value).length === 0;
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
