@@ -15,6 +15,7 @@ import { parseContinue, parseFulfill, requireNoArguments, type ContinueDecision,
 import { routeMethodMatches, routePatternsEqual, toRoutePattern, toWaitPattern, type NormalizedRoutePattern } from '../route-pattern.ts';
 import { message, type BackgroundHandlers } from '../support.ts';
 import { ProtocolError, type Session } from './cdp/connection.ts';
+import { isDisconnectedError } from './errors.ts';
 
 interface Settings {
   readonly resolveUrl: (url: string) => string;
@@ -127,7 +128,7 @@ function rawHttpRequest(
   headers: HeadersMap,
   payload: string | Buffer<ArrayBuffer> | undefined,
   signal: AbortSignal,
-): Promise<{ readonly url: string; readonly status: number; readonly headers: HeadersMap; readonly setCookies: readonly string[]; readonly body: Buffer; readonly decoded: boolean }> {
+): Promise<{ readonly url: string; readonly status: number; readonly statusText: string; readonly headers: HeadersMap; readonly setCookies: readonly string[]; readonly body: Buffer; readonly decoded: boolean }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const transport = parsed.protocol === 'https:' ? https : http;
@@ -180,7 +181,7 @@ function rawHttpRequest(
             // Unrecognized or invalid encoding: leave raw bytes and headers untouched.
           }
         }
-        resolve({ url, status, headers: responseHeaders, setCookies, body, decoded });
+        resolve({ url, status, statusText: res.statusMessage ?? '', headers: responseHeaders, setCookies, body, decoded });
       });
       res.on('close', () => {
         if (!completed) reject(new Error('upstream connection closed prematurely'));
@@ -217,11 +218,14 @@ async function readResponseBody(api: 'route.fetch' | 'waitForResponse', read: Bo
   }
 }
 
-/** Exposes the same response readers to wait predicates and route handlers. */
-function webResponse(url: string, status: number, headers: HeadersMap, body: Body): WebResponse {
+/**
+ * Exposes the same response readers to wait predicates and route handlers.
+ * `ok` is the 2xx rule `request` and `toBeOK` hold to, as on the Playwright engine.
+ */
+function webResponse(url: string, status: number, statusText: string, headers: HeadersMap, body: Body): WebResponse {
   const text = async () => new TextDecoder().decode(await body());
   return {
-    url, status, headers, body, text,
+    url, status, ok: status >= 200 && status <= 299, statusText, headers, body, text,
     // oxlint-disable-next-line e2e/no-unchecked-json -- the public caller names T, unknown by default
     json: async <T = unknown>() => JSON.parse(await text()) as T,
   };
@@ -251,7 +255,7 @@ function responseCandidate(
     }
     return (await readBody(start))();
   };
-  const view = { ...webResponse(response.url, response.status, lowercaseNames(response.headers), body), request };
+  const view = { ...webResponse(response.url, response.status, response.statusText, lowercaseNames(response.headers), body), request };
   return { view, settle: () => { settled = true; void start(); } };
 }
 
@@ -576,7 +580,9 @@ export class CdpNetworkManager {
     );
     try {
       await Promise.all([
-        this.configure(session, state), this.emulate(session),
+        // A worker starts online with no rule. Its offline rule cannot hold it back (the page starts it either way),
+        // so a refusal must not drop it from request tracking too.
+        this.configure(session, state), ...(type !== 'worker' ? [this.emulate(session)] : this.offline ? [this.emulate(session).catch(() => undefined)] : []),
         ...(type === 'page' && this.headers !== undefined ? [this.blockRegistration(session, state)] : []),
       ]);
       state.off.push(session.onDetach(() => void this.detachSession(session).catch(() => undefined)));
@@ -738,8 +744,17 @@ export class CdpNetworkManager {
 
   /** Applies the network state to one page or frame. */
   private emulate(session: Session, offline = this.offline): Promise<void> {
-    if (this.sessions.get(session)?.worker) return Promise.resolve();
-    return session.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const conditions = { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+    if (this.sessions.get(session)?.worker) {
+      // Chromium 160 stopped carrying a page's offline state into its dedicated workers. Only a worker already gone,
+      // or a Chromium without the per-rule command (which still carries it), leaves nothing to apply.
+      // The top-level `offline` is deprecated, but a Chromium before the per-rule `offline` field requires it.
+      return session.send('Network.emulateNetworkConditionsByRule', { offline, matchedNetworkConditions: [{ urlPattern: '', ...conditions }] }).then(() => undefined, (cause: unknown) => {
+        if (isDisconnectedError(cause) || (cause instanceof ProtocolError && cause.code === -32601)) return;
+        throw cause;
+      });
+    }
+    return session.send('Network.emulateNetworkConditions', conditions);
   }
 
   /** Only an allowed server can receive credentials, once per request, never a proxy. */
@@ -790,7 +805,7 @@ export class CdpNetworkManager {
           if (cookies.length > 0) await Promise.all(cookies.map((cookie) => session.send('Network.setCookie', cookie).catch(() => undefined)));
         }
         const bytes = result.body;
-        return webResponse(result.url, result.status, result.headers, async () => Buffer.from(bytes));
+        return webResponse(result.url, result.status, result.statusText, result.headers, async () => Buffer.from(bytes));
       } catch (cause) {
         translateUpstreamError(cause, signal);
       }
@@ -817,7 +832,7 @@ export class CdpNetworkManager {
       }
       if (result.bodyUsed) {
         const body = await readResponseBody('route.fetch', async () => Buffer.from(await result.arrayBuffer()));
-        return webResponse(result.url, result.status, responseHeaders, body);
+        return webResponse(result.url, result.status, result.statusText, responseHeaders, body);
       }
       const bytes = Buffer.from(await raceAbort(() => result.arrayBuffer(), signal, 'route.fetch'));
       // Node fetch decodes the body but keeps the upstream representation headers.
@@ -830,7 +845,7 @@ export class CdpNetworkManager {
         responseHeaders['content-length'] = String(bytes.byteLength);
       }
       const body = async (): Promise<Buffer> => Buffer.from(bytes);
-      return webResponse(result.url, result.status, responseHeaders, body);
+      return webResponse(result.url, result.status, result.statusText, responseHeaders, body);
     } catch (cause) {
       translateUpstreamError(cause, signal);
     }

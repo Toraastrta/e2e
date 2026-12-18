@@ -598,11 +598,11 @@ const conditions = screen.locator(
 
 In Chromium, an unnarrowed locator read that collects more than 50,000
 candidate elements (or an unfiltered scoped `:scope`/relative-XPath read on a
-document with more than 50,000 elements) fails immediately with a non-retryable
-`ENGINE_FAILURE` instead of returning partial matches. Main-frame selector
-chains narrowed with `.first()`, `.last()`, `.nth()`, or
+document with more than 50,000 elements) fails without retrying as
+`ENGINE_FAILURE` instead of returning partial matches. Main-frame
+selector chains narrowed with `.first()`, `.last()`, `.nth()`, or
 `.filter({ hasText / hasNotText })` narrow in-page before the limit applies. On
-large pages, narrow other queries to at most 50,000 matching candidates.
+large pages, narrow other queries to at most 50,000 candidate elements.
 
 Pass `within` to run the selector inside another locator, as Playwright's
 `within.locator(selector)` does:
@@ -730,7 +730,8 @@ const url = await screen.url();
 #### `waitForURL`
 
 Waits for the tab's URL to match, within the test's timeout or its own
-`timeout`.
+`timeout`. Resolves as soon as the URL matches without waiting for `load`
+(unlike Playwright's `page.waitForURL` default).
 
 ```ts
 await screen.waitForURL('**/checkout');
@@ -1224,6 +1225,8 @@ expect(ready.request.method).toBe('GET');
 export interface WebResponse {
   readonly url: string;
   readonly status: number;
+  readonly ok?: boolean;
+  readonly statusText?: string;
   readonly headers: Readonly<Record<string, string>>;
   body(): Promise<Buffer>;
   json<T = unknown>(): Promise<T>;
@@ -1237,6 +1240,8 @@ export interface PageResponse extends WebResponse {
 
 | `WebResponse` field | Description |
 | --- | --- |
+| `ok` | `true` for a 2xx status, from 200 to 299. Older engines may omit this property. |
+| `statusText` | The text the server sent with the status. Empty over HTTP/2. Older engines may omit this property. |
 | `headers` | Lower-cased names. `waitForResponse` leaves cookie headers out. |
 
 #### `waitForRequest`
@@ -1310,6 +1315,8 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 ```
 
 - A relative `url` resolves against the base URL, as `screen.navigate` resolves it.
+- A `url` cookie's path is the URL's directory without its final slash (the RFC 6265
+  default): `https://example.com/api/login` sets path `/api`.
 - For the `domain` form the scheme follows the base URL, and a leading `.` is
   stripped.
 - `expires` is a Unix timestamp in whole seconds.
@@ -1701,6 +1708,29 @@ A lease is JSON data. `release` gets back the object `acquire` returned, so
 a provider can keep its own fields on it. Only `id`, `cdpEndpoint`, and
 `reconnectEndpoint` travel to the worker, so key anything a worker uses,
 such as a recording, on `lease.id`.
+
+`release` also runs for a lease nothing ends up using:
+
+- A lease with an `id` but no usable `cdpEndpoint` or `reconnectEndpoint`
+  is refused with `ENGINE_FAILURE` and released.
+- A lease that arrives after its request was cancelled is released with 30
+  seconds of its own, on a signal separate from the cancelled request's. If
+  that release fails, the `CANCELLED` error and a progress line name the
+  lease.
+- When one worker slot's `acquire` fails or the run is cancelled, the leases
+  the other slots hold are released at once. A slot still waiting on
+  `acquire` has its `request.signal` aborted and gets 30 seconds: a lease it
+  returns in that time is released before the run fails, and the error
+  counts the requests left unanswered.
+
+An error thrown from `acquire` is reported with one of these codes, whether
+the lease was for a worker slot, a replacement, or an attempt:
+
+| `acquire` throws | Code |
+| --- | --- |
+| Anything, once its request was cancelled | `CANCELLED` |
+| A `ConfigurationError`, such as `INVALID_CONFIG` for a missing API key | The error's own code |
+| Any other error, an `EngineError` included | `ENGINE_FAILURE` |
 
 For an authenticated CDP connection, implement `cdpHeaders(lease, request)`
 and read credentials from `request.env` in the worker. Headers never travel
