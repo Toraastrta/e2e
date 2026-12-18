@@ -1,4 +1,5 @@
 import { describe, expect as vexpect, it } from 'vitest';
+import { runInNewContext } from 'node:vm';
 import { z } from 'zod';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
@@ -389,6 +390,8 @@ describe('value matchers', () => {
     e2eExpect({ when: new Date(0), error: new Error('boom') }).toMatchObject({ when: new Date(0), error: new Error('boom') });
     const tagged = { [Symbol.toStringTag]: 'Record' };
     e2eExpect({ ...tagged, id: 1 }).toMatchObject(tagged);
+    e2eExpect({ id: 1 }).toMatchObject(runInNewContext('({ [Symbol.toStringTag]: "Record" })') as object);
+    e2eExpect({ when: null }).not.toMatchObject({ when: new Date(0) });
   });
 
   it('toMatchObject keeps subset rules inside a Set or Map nested in another', () => {

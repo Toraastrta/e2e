@@ -35,14 +35,14 @@ function keylessEquality(actual: unknown, expected: unknown): boolean | undefine
 }
 
 /**
- * Plain objects, including ones with a `Symbol.toStringTag`, and class instances keep the subset check.
- * Error, Set and Map skip it already, and a Set or Map nested in another keeps subset rules for its members.
+ * Plain objects from any realm, including ones with a `Symbol.toStringTag`, and class instances keep the subset check.
+ * Error, Date, Set and Map skip it already, and a Set or Map nested in another keeps subset rules for its members.
  */
 function isKeylessBuiltIn(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length > 0) return false;
-  if (isError(value) || types.isSet(value) || types.isMap(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype !== Object.prototype && prototype !== null && Object.prototype.toString.call(value) !== '[object Object]';
+  if (isError(value) || types.isDate(value) || types.isSet(value) || types.isMap(value)) return false;
+  const prototype: object | null = Object.getPrototypeOf(value);
+  return prototype !== null && Object.getPrototypeOf(prototype) !== null && Object.prototype.toString.call(value) !== '[object Object]';
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
