@@ -6,5 +6,5 @@ Fix matcher arguments that can never work failing as `ASSERTION_FAILED` or a `Ty
 
 - `toBeCloseTo` with `digits` that is not a non-negative integer.
 - `toMatchObject` with an `expected` that is not an object.
-- `toHaveProperty` with an empty `path` or key, or a `path` that is not a list of keys.
+- `toHaveProperty` with an empty `path` or key, or a `path` that is neither a string nor an iterable.
 - `toMatch` with a pattern that is not a string or `RegExp`, on a value that is not a string.

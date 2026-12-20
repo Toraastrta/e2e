@@ -665,8 +665,8 @@ expect(order).toHaveProperty(['lines', 0, 'sku'], 'a');
   object, as in Jest, so `toHaveProperty('label.length', 3)` and
   `toHaveProperty(['label', 0], 'a')` reach into a string.
 - `null` and `undefined` have no properties.
-- An empty `path`, an empty key, or a `path` that is neither a string nor an
-  array is `INVALID_ARGUMENT`.
+- An empty `path`, an empty key, or a `path` that is neither a string nor
+  an iterable, such as `undefined`, is `INVALID_ARGUMENT`.
 
 #### `toContain`
 
