@@ -616,7 +616,8 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
   element, each element again as a subset.
 - A `RegExp` in `expected` matches another `RegExp` with the same source
   and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
-- Both sides must be objects; a primitive on either side is refused.
+- Both sides must be objects. An `expected` that is not an object is
+  `INVALID_ARGUMENT`; a value under test that is not an object fails.
 
 #### `toBeTruthy` and `toBeFalsy`
 
@@ -664,6 +665,8 @@ expect(order).toHaveProperty(['lines', 0, 'sku'], 'a');
   object, as in Jest, so `toHaveProperty('label.length', 3)` and
   `toHaveProperty(['label', 0], 'a')` reach into a string.
 - `null` and `undefined` have no properties.
+- An empty `path`, an empty key, or a `path` that is neither a string nor an
+  array is `INVALID_ARGUMENT`.
 
 #### `toContain`
 
@@ -727,8 +730,8 @@ expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2
 ```
 
 `toBeCloseTo(60)` accepts 59.996 and rejects 59.99. Infinite values pass only
-when they are the same infinity. An `expected` that is not a number is
-`INVALID_ARGUMENT`.
+when they are the same infinity. An `expected` that is not a number, or
+`digits` that is not a non-negative integer, is `INVALID_ARGUMENT`.
 
 #### `toBeInstanceOf`
 

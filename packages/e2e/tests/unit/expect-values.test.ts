@@ -83,6 +83,7 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect('abc').toMatch(/xyz/), /to match/);
     const predicate = ((text: string) => text === 'xyz') as unknown as RegExp;
     vexpect(() => e2eExpect('abc').toMatch(predicate)).toThrow(vexpect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    refuses(() => e2eExpect(42 as unknown as string).toMatch(predicate), 'pattern must be a string or RegExp, got function');
     const global = /done/g;
     e2eExpect('done').toMatch(global);
     e2eExpect('done').toMatch(global);
@@ -110,7 +111,7 @@ describe('value matchers', () => {
     e2eExpect(59.9).toBeCloseTo(60, 0);
     failsWith(() => e2eExpect(59.99).toBeCloseTo(60), /close to 60 \(2 digits\)/);
     failsWith(() => e2eExpect(60).not.toBeCloseTo(60), /not to be close/);
-    failsWith(() => e2eExpect(60).toBeCloseTo(60, -1), /non-negative integer/);
+    refuses(() => e2eExpect('60' as unknown as number).toBeCloseTo(60, -1), 'toBeCloseTo digits must be a non-negative integer, got -1');
     failsWith(() => e2eExpect('60' as unknown as number).toBeCloseTo(60), /requires a number/);
   });
 
@@ -186,7 +187,7 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(order).toMatchObject({ missing: 1 }), /to match object/);
     failsWith(() => e2eExpect(order).not.toMatchObject({ id: 7 }), /not to match object/);
     failsWith(() => e2eExpect(7 as unknown as object).toMatchObject({}), /requires an object/);
-    failsWith(() => e2eExpect({}).toMatchObject(null as unknown as object), /takes an object/);
+    refuses(() => e2eExpect(7 as unknown as object).toMatchObject(null as unknown as object), 'toMatchObject takes an object to match against, got null');
   });
 
   it('toMatchObject compares a RegExp by source and flags, and a URL by its href', () => {
@@ -246,7 +247,8 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(user).toHaveProperty('age', 3), /to have property "age" equal to 3/);
     failsWith(() => e2eExpect(user).not.toHaveProperty('name'), /not to have property "name"/);
     failsWith(() => e2eExpect(user).not.toHaveProperty('name', 'Ada'), /not to equal "Ada"/);
-    failsWith(() => e2eExpect(user).toHaveProperty(''), /dotted path/);
+    refuses(() => e2eExpect(null).not.toHaveProperty(''), 'toHaveProperty takes a dotted path or an array of keys, got ""');
+    refuses(() => e2eExpect(user).toHaveProperty(7 as unknown as string), 'toHaveProperty takes a dotted path or an array of keys, got 7');
     failsWith(() => e2eExpect(null).toHaveProperty('a'), /to have property "a"/);
   });
 

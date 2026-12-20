@@ -143,12 +143,12 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toMatchObject(expected: object): void {
+    if (typeof expected !== 'object' || expected === null) {
+      throw new TestError('INVALID_ARGUMENT', `toMatchObject takes an object to match against, got ${format(expected)}`);
+    }
     const actual = this.actual as unknown;
     if (typeof actual !== 'object' || actual === null) {
       fail(`toMatchObject requires an object, got ${format(actual)}`);
-    }
-    if (typeof expected !== 'object' || expected === null) {
-      fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
     }
     const { equals, iterableEquality, subsetEquality } = vitestExpect();
     this.check(
@@ -218,9 +218,10 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toHaveProperty(path: PropertyPath, ...expected: [] | [expected: unknown]): void {
-    const keys = typeof path === 'string' ? path.split('.') : [...path];
+    const collection = typeof path === 'string' ? undefined : collectionOf(path);
+    const keys = typeof path === 'string' ? path.split('.') : ([...(collection ?? [])] as (string | number)[]);
     if (keys.length === 0 || keys.some((key) => key === '')) {
-      fail(`toHaveProperty takes a dotted path or an array of keys, got ${format(path)}`);
+      throw new TestError('INVALID_ARGUMENT', `toHaveProperty takes a dotted path or an array of keys, got ${format(path)}`);
     }
     const label = keys.map(String).join('.');
     const found = lookup(this.actual, keys);
@@ -341,13 +342,13 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toMatch(expected: string | RegExp): void {
+    // A global or sticky RegExp keeps `lastIndex` between tests; a matcher
+    // that is polled must see the same answer for the same value every time.
+    const pattern = toTextPattern(expected);
     const actual = this.actual as unknown;
     if (typeof actual !== 'string') {
       fail(`toMatch requires a string, got ${format(actual)}`);
     }
-    // A global or sticky RegExp keeps `lastIndex` between tests; a matcher
-    // that is polled must see the same answer for the same value every time.
-    const pattern = toTextPattern(expected);
     const matches =
       pattern.kind === 'string'
         ? actual.includes(pattern.value)
@@ -377,9 +378,11 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
 
   toBeCloseTo(expected: number, digits = 2): void {
     requireNumber('toBeCloseTo', expected);
+    if (!validDigits(digits)) {
+      throw new TestError('INVALID_ARGUMENT', `toBeCloseTo digits must be a non-negative integer, got ${format(digits)}`);
+    }
     const actual = this.actual as unknown;
     if (typeof actual !== 'number') fail(`toBeCloseTo requires a number, got ${format(actual)}`);
-    if (!validDigits(digits)) fail(`toBeCloseTo digits must be a non-negative integer, got ${format(digits)}`);
     this.check(
       isCloseTo(actual, expected, digits),
       () => `expected ${actual} to be close to ${expected} (${digits} digits)`,
