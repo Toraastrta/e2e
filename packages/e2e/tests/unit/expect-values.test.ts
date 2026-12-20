@@ -239,6 +239,8 @@ describe('value matchers', () => {
     e2eExpect(user).toHaveProperty('address.city', 'London');
     e2eExpect(user).toHaveProperty(['address', 'zip.code'], 'N1');
     e2eExpect(user).toHaveProperty(['tags', 1], 'b');
+    e2eExpect(user).toHaveProperty(new Set(['address', 'city']) as unknown as string[], 'London');
+    e2eExpect(user).toHaveProperty(Object.assign(() => undefined, { *[Symbol.iterator]() { yield 'tags'; yield 0; } }) as unknown as string[], 'a');
     e2eExpect(user).toHaveProperty('none');
     e2eExpect(user).toHaveProperty('none', undefined);
     e2eExpect(user).not.toHaveProperty('name', 'Bob');

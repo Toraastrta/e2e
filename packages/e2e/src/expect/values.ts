@@ -218,7 +218,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
   }
 
   toHaveProperty(path: PropertyPath, ...expected: [] | [expected: unknown]): void {
-    const collection = typeof path === 'string' ? undefined : collectionOf(path);
+    const collection = typeof path === 'string' ? undefined : iterableOf(path);
     const keys = typeof path === 'string' ? path.split('.') : ([...(collection ?? [])] as (string | number)[]);
     if (keys.length === 0 || keys.some((key) => key === '')) {
       throw new TestError('INVALID_ARGUMENT', `toHaveProperty takes a dotted path or an array of keys, got ${format(path)}`);
@@ -501,9 +501,15 @@ function lookup(value: unknown, keys: readonly (string | number)[]): { present: 
   return { present: true, value: current, privateCause };
 }
 
-/** `value` as an iterable when it is a collection. Its iterator method is read once: a getter may answer differently the second time. */
+/** `value` as an iterable when it is a collection. */
 function collectionOf(value: unknown): Iterable<unknown> | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
+  return iterableOf(value);
+}
+
+/** `value` as an iterable when it has an iterator method. The method is read once: a getter may answer differently the second time. */
+function iterableOf(value: unknown): Iterable<unknown> | undefined {
+  if (value === null || value === undefined) return undefined;
   const iterate: unknown = (value as { [Symbol.iterator]?: unknown })[Symbol.iterator];
   if (typeof iterate !== 'function') return undefined;
   return { [Symbol.iterator]: () => Reflect.apply(iterate, value, []) as Iterator<unknown> };
