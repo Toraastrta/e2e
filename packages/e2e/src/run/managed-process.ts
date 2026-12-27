@@ -225,6 +225,7 @@ export class ManagedProcess {
     let pollMs = READY_POLL_MIN_MS;
     let lastStatus: number | undefined;
     let ready = false;
+    let answersSlowly = false;
     let markReady = (): void => undefined;
     const answered = new Promise<void>((resolve) => {
       markReady = () => {
@@ -237,15 +238,21 @@ export class ManagedProcess {
       else if (result !== 'timeout') lastStatus = typeof result === 'number' ? result : undefined;
     };
     const probe = async (timeoutMs: number, remainingMs: number): Promise<void> => {
-      if (!portWasFree || patient !== undefined) {
-        record(await probeUrl(readyUrl, timeoutMs, signal));
+      if (!portWasFree || !answersSlowly || patient !== undefined) {
+        const result = await probeUrl(readyUrl, timeoutMs, signal);
+        record(result);
+        if (result !== 'timeout' || timeoutMs === READY_PROBE_TIMEOUT_MS) answersSlowly = result === 'timeout';
         return;
       }
       const own = new AbortController();
       patient = own;
+      const sentAt = Date.now();
       const result = await probeUrl(readyUrl, remainingMs, signal === undefined ? own.signal : AbortSignal.any([signal, own.signal]));
       patient = undefined;
+      answersSlowly = false;
       record(result);
+      const spent = isReady(result) ? 0 : Date.now() - sentAt;
+      setTimeout(() => own.abort(), Math.max(0, READY_PROBE_TIMEOUT_MS - spent)).unref();
     };
     for (;;) {
       if (aborted()) {
