@@ -698,8 +698,12 @@ ${LOG_HELPER}
 const test = base.extend({
   tenant: [async ({}, use) => {
     await use('tenant');
-    log('cleanup.start');
-    await expect.poll(() => 1, { timeout: 600_000 }).toBe(2);
+    let polls = 0;
+    await expect.poll(() => {
+      polls += 1;
+      if (polls === 3) log('cleanup.polling');
+      return 1;
+    }, { timeout: 600_000 }).toBe(2);
   }, { scope: 'worker' }],
 });
 
@@ -710,7 +714,7 @@ test('sleeps until interrupted', async ({ tenant }) => {
 `;
     return withRunningCli(sleepingProject(file), async (run) => {
       run.signalGroup('SIGINT');
-      await waitFor(() => run.events().includes('cleanup.start'), 10_000, 'the cleanup to start');
+      await waitFor(() => run.events().includes('cleanup.polling'), 10_000, 'the cleanup to keep polling');
       const forcedAt = Date.now();
       run.signalGroup('SIGINT');
       expect(await run.exit, run.output()).toBe(130);
@@ -747,6 +751,71 @@ test('sleeps until interrupted', async () => {
       expect(events.slice(events.indexOf('test.start') + 1, events.indexOf('close'))).toEqual(['first', 'second', 'third', 'afterEach.last']);
       const report = JSON.parse(readFileSync(path.join(run.projectDir, '.e2e', 'report.json'), 'utf8')) as Report1Document;
       expect(report.run.results.map((result) => [result.status, result.attempts.length])).toEqual([['interrupted', 1]]);
+    });
+  }, 60_000);
+
+  it('an e2e wait that hangs in cleanup leaves the hooks and the close after it their own time', () => {
+    const file = `import { appendFileSync } from 'node:fs';
+import { expect, test } from 'e2e';
+
+${LOG_HELPER}
+
+test.afterAll(() => log('afterAll'));
+test.afterEach(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 4_000));
+  log('plain.end');
+});
+test.afterEach(async () => {
+  log('hung.start');
+  await expect.poll(() => 1, { timeout: 600_000 }).toBe(2);
+});
+
+test('sleeps until interrupted', async () => {
+  log('test.start');
+  await new Promise((resolve) => setTimeout(resolve, 600_000));
+});
+`;
+    const project = sleepingProject(file);
+    const files = { ...project.files, 'e2e.config.ts': config().replace('timeout: 60_000', 'timeout: 3_000') };
+    return withRunningCli({ ...project, files }, async (run) => {
+      run.signalGroup('SIGINT');
+      expect(await run.exit, run.output()).toBe(130);
+      const events = run.events();
+      expect(events.slice(events.indexOf('hung.start') + 1, events.indexOf('dispose'))).toEqual(['plain.end', 'close', 'afterAll']);
+      const report = JSON.parse(readFileSync(path.join(run.projectDir, '.e2e', 'report.json'), 'utf8')) as Report1Document;
+      expect(report.run.results.map((result) => [result.status, result.attempts[0]?.cleanup])).toEqual([['interrupted', 'complete']]);
+    });
+  }, 60_000);
+
+  it('an e2e wait that hangs in one worker fixture teardown leaves the next one its own time', () => {
+    const file = `import { appendFileSync } from 'node:fs';
+import { expect, test as base } from 'e2e';
+
+${LOG_HELPER}
+
+const test = base.extend({
+  record: [async ({}, use) => {
+    await use('record');
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    log('record.deleted');
+  }, { scope: 'worker' }],
+  tenant: [async ({ record }, use) => {
+    await use(record);
+    log('hung.start');
+    await expect.poll(() => 1, { timeout: 600_000 }).toBe(2);
+  }, { scope: 'worker' }],
+});
+
+test('sleeps until interrupted', async ({ tenant }) => {
+  log('test.start');
+  await new Promise((resolve) => setTimeout(resolve, 600_000));
+});
+`;
+    return withRunningCli(sleepingProject(file), async (run) => {
+      run.signalGroup('SIGINT');
+      expect(await run.exit, run.output()).toBe(130);
+      const events = run.events();
+      expect(events.slice(events.indexOf('hung.start') + 1)).toEqual(['record.deleted', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
     });
   }, 60_000);
 

@@ -281,7 +281,7 @@ cleanupTimeout: 60_000, // default: 30000
 
 After Ctrl-C, [`--max-failures`](/reference/cli#e2e-run),
 [`--max-duration`](/reference/cli#e2e-run), or an app crash stops a run, the
-e2e calls in cleanup share one `cleanupTimeout`.
+e2e calls in cleanup share one `cleanupTimeout`, counted from the stop.
 
 #### `retries`
 

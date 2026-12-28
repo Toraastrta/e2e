@@ -42,6 +42,7 @@ type WorkerHold = HoldReads & {
 export class TargetWorker {
   private readonly interruptController = new AbortController();
   private readonly cleanupController = new AbortController();
+  private stopCleanupLimit = (): void => undefined;
   private readonly reuseController = new AbortController();
   private loadTests: LoadTests | undefined;
   private executor: TargetExecutor | undefined;
@@ -292,10 +293,16 @@ export class TargetWorker {
 
   private limitInterruptedCleanup(timeoutMs: number): void {
     const interrupt = this.interruptController.signal;
+    let timer: NodeJS.Timeout | undefined;
     const start = (): void => {
-      setTimeout(() => {
-        this.cleanupController.abort(new TestTimeoutError(`cleanup after the interrupt ran past its ${timeoutMs} ms cleanupTimeout`));
-      }, Math.min(timeoutMs, MAX_TIMER_MS)).unref();
+      timer = setTimeout(() => {
+        this.cleanupController.abort(new TestTimeoutError(`the ${timeoutMs} ms cleanupTimeout, counted from the interrupt, ran out`));
+      }, Math.min(timeoutMs, MAX_TIMER_MS));
+      timer.unref();
+    };
+    this.stopCleanupLimit = () => {
+      interrupt.removeEventListener('abort', start);
+      clearTimeout(timer);
     };
     if (interrupt.aborted) start();
     else interrupt.addEventListener('abort', start, { once: true });
@@ -365,7 +372,11 @@ export class TargetWorker {
   private async disposeAndFinish(): Promise<void> {
     const executor = this.executor;
     if (executor !== undefined) {
-      await executor.dispose(this.reuseController.signal.aborted ? {} : { reuseSignal: this.reuseController.signal });
+      try {
+        await executor.dispose(this.reuseController.signal.aborted ? {} : { reuseSignal: this.reuseController.signal });
+      } finally {
+        this.stopCleanupLimit();
+      }
     }
     this.host.emit({
       type: 'shutdown-done',
