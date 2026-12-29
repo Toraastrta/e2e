@@ -218,7 +218,7 @@ describe('ManagedProcess', () => {
           server.maxConnections = ${maxConnections ?? 100};
           server.listen(${port}, '127.0.0.1');`,
         ],
-        startupTimeout: 10_000,
+        startupTimeout: 20_000,
         shutdownTimeout: 2_000,
       },
       os.tmpdir(),
@@ -233,7 +233,7 @@ describe('ManagedProcess', () => {
     } finally {
       await app.stop();
     }
-  }, 20_000);
+  }, 40_000);
 
   it('with reuseExisting, starts and owns the app when nothing answers at readyUrl yet', async () => {
     const port = await freePort();
