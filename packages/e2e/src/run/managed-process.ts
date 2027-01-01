@@ -246,13 +246,10 @@ export class ManagedProcess {
       }
       const own = new AbortController();
       patient = own;
-      const sentAt = Date.now();
       const result = await probeUrl(readyUrl, remainingMs, signal === undefined ? own.signal : AbortSignal.any([signal, own.signal]));
       patient = undefined;
       answersSlowly = false;
       record(result);
-      const spent = isReady(result) ? 0 : Date.now() - sentAt;
-      setTimeout(() => own.abort(), Math.max(0, READY_PROBE_TIMEOUT_MS - spent)).unref();
     };
     for (;;) {
       if (aborted()) {
